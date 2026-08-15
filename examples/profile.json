@@ -1,0 +1,72 @@
+{
+  "name": "default",
+  "metadata": {
+    "description": "Example profile. Replace with the candidate's actual durable evidence corpus."
+  },
+  "facts": [
+    {
+      "kind": "target_role",
+      "text": "Senior software engineer focused on frontend architecture, developer tools, or Rust systems tooling",
+      "weight": 1.5,
+      "confidence": 1.0,
+      "source": "candidate",
+      "tags": ["target"]
+    },
+    {
+      "kind": "skill",
+      "text": "TypeScript",
+      "weight": 1.4,
+      "confidence": 1.0,
+      "source": "candidate",
+      "tags": ["frontend"]
+    },
+    {
+      "kind": "skill",
+      "text": "Rust",
+      "weight": 1.4,
+      "confidence": 1.0,
+      "source": "candidate",
+      "tags": ["systems"]
+    },
+    {
+      "kind": "skill",
+      "text": "React",
+      "weight": 1.2,
+      "confidence": 1.0,
+      "source": "candidate",
+      "tags": ["frontend"]
+    },
+    {
+      "kind": "experience",
+      "text": "Led frontend engineering work on production web applications, including architecture, TypeScript adoption, build tooling, and test reliability.",
+      "weight": 1.3,
+      "confidence": 1.0,
+      "source": "resume",
+      "tags": ["frontend", "leadership"]
+    },
+    {
+      "kind": "project",
+      "text": "Builds substantial local-first Rust CLIs and developer tooling with SQLite, machine-readable JSON interfaces, and agent automation workflows.",
+      "weight": 1.1,
+      "confidence": 1.0,
+      "source": "candidate-projects",
+      "tags": ["rust", "developer-tools"]
+    },
+    {
+      "kind": "domain",
+      "text": "developer tooling",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "candidate",
+      "tags": []
+    },
+    {
+      "kind": "preference",
+      "text": "Remote-friendly engineering role with substantial individual-contributor technical work",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "candidate",
+      "tags": ["remote"]
+    }
+  ]
+}

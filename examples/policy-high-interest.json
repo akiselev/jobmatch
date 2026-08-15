@@ -1,0 +1,13 @@
+{
+  "name": "high-interest",
+  "lexical_fit": 0.08,
+  "semantic_fit": 0.15,
+  "title_role_fit": 0.12,
+  "skill_fit": 0.14,
+  "experience_evidence_fit": 0.21,
+  "domain_fit": 0.08,
+  "interest_fit": 0.13,
+  "remote_fit": 0.04,
+  "reranker_fit": 0.05,
+  "missing_required_penalty": 0.08
+}
