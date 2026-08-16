@@ -1,6 +1,8 @@
 # jobmatch
 
-`jobmatch` is a local-first Rust CLI that ranks a large corpus of job postings against a **candidate knowledge base**, not merely a resume file. It is designed to sit directly downstream of [`jobdisco`](https://github.com/akiselev/jobdisco) and upstream of an agent/human review funnel.
+> **Experimental.** Ranking policies, model defaults, profile schemas, and output contracts may change while the system is being evaluated.
+
+`jobmatch` is a local-first Rust CLI that ranks job postings against a structured candidate knowledge base. It is designed to consume [`jobdisco`](https://github.com/akiselev/jobdisco) exports or compatible JSONL corpora, then combine retrieval, requirement evidence, structural features, and optional reranking into an inspectable shortlist.
 
 ```text
 Common Crawl / ATS / career sites
@@ -17,29 +19,26 @@ Common Crawl / ATS / career sites
             |
             | JSON / JSONL
             v
-        Pi harness
-  review -> tailor -> apply
+       review / workflow
 ```
 
-The core question is not "does this resume look like this job description?". It is:
-
-> For each important job requirement, what evidence do we possess that the candidate can do it, and how attractive/actionable is this job overall?
+Candidate profiles store typed facts for roles, skills, employment evidence, projects, achievements, domains, preferences, constraints, and education. Ranking output exposes both the aggregate score and the evidence used for individual requirements.
 
 ## Highlights
 
 - Rust CLI with SQLite/WAL state under XDG/platform application directories.
 - Direct ingestion from `jobdisco job export` or any compatible JSONL snapshot.
-- Candidate profiles represented as hundreds or thousands of typed facts: roles, skills, employment evidence, projects, achievements, domains, preferences, constraints, and education.
+- Candidate profiles represented as typed facts rather than a single resume document.
 - SQLite FTS5/BM25 lexical retrieval.
 - Optional local dense embeddings through `fastembed-rs` + ONNX Runtime.
 - Optional Qwen3-Embedding-0.6B / 512d through Candle (`--features qwen3`).
-- Exact flat cosine scan over cached job vectors: simple and deterministic for tens/hundreds of thousands of jobs.
+- Exact flat cosine scan over cached job vectors for small and medium local corpora.
 - Reciprocal-rank fusion of lexical and dense retrieval.
-- Requirement extraction and requirement -> candidate-fact evidence scoring.
-- BGE cross-encoder reranking through ONNX Runtime on only the top candidate set.
+- Requirement extraction and requirement-to-candidate-fact evidence scoring.
+- BGE cross-encoder reranking through ONNX Runtime on the top candidate set.
 - Versioned ranking policies.
-- Persisted score runs and human/agent feedback for later learning-to-rank.
-- JSON/JSONL interfaces intended to be safe for coding/search agents to consume.
+- Persisted score runs and review feedback for later learning-to-rank experiments.
+- JSON/JSONL interfaces for programmatic use.
 
 ## Build
 
@@ -56,7 +55,7 @@ CPU-first Qwen3 support:
 cargo build --release --features qwen3
 ```
 
-A deliberately small no-ML build is also possible. It retains FTS5 and structural/evidence scoring:
+A small no-ML build is also possible. It retains FTS5 and structural/evidence scoring:
 
 ```bash
 cargo build --release --no-default-features
@@ -84,20 +83,20 @@ jobmatch rank \
   --jsonl > shortlist.jsonl
 ```
 
-For a cheap first pass that does not load ML models:
+For a first pass that does not load ML models:
 
 ```bash
 jobmatch rank --profile default --no-dense --no-rerank --top 200 --jsonl
 ```
 
-Inspect one job and the evidence jobmatch found:
+Inspect one job and its supporting evidence:
 
 ```bash
 jobmatch explain --profile default job_012345
 jobmatch --json score --profile default job_012345
 ```
 
-Record funnel feedback:
+Record workflow feedback:
 
 ```bash
 jobmatch feedback add job_012345 accepted --profile default --reason strong-fit
@@ -107,19 +106,19 @@ jobmatch feedback add job_777777 interview --profile default
 
 ## Why jobmatch is separate from jobdisco
 
-`jobdisco` owns the durable discovery corpus and workflow metadata. Matching is a different subsystem with different dependencies, caches, model versions, profile state, experiments, and feedback. Keeping a separate DB means:
+`jobdisco` owns the durable discovery corpus and workflow metadata. Matching has different dependencies, caches, model versions, profile state, experiments, and feedback. Keeping a separate database means:
 
-- discovery can run without any ML runtime;
-- changing an embedding/reranker cannot corrupt discovery state;
+- discovery can run without an ML runtime;
+- changing an embedding or reranker cannot corrupt discovery state;
 - one `jobdisco` corpus can be evaluated against multiple candidate profiles;
-- ranking experiments can be deleted/rebuilt independently;
-- agents retain a stable JSON boundary between the two programs.
+- ranking experiments can be deleted or rebuilt independently;
+- the two programs retain a stable JSON boundary.
 
 A normal sync is safe to repeat. `jobdisco`'s `content_hash` is retained. `jobmatch index` only embeds a job when `(job id, model, content_hash)` is stale or absent.
 
 ## Candidate facts
 
-A resume is a presentation artifact, not the source of truth. Store atomic evidence in the profile:
+A resume is one presentation of candidate history. The profile stores the underlying evidence as separate facts:
 
 ```bash
 jobmatch fact add default \
@@ -153,7 +152,7 @@ Fact kinds:
 - `education`: degrees/certifications/coursework.
 - `other`: useful context that does not fit another category.
 
-`weight` describes how important/reliable that evidence should be during matching. `confidence` describes how certain the system is that the fact itself is true. Agents should keep those concepts distinct.
+`weight` describes how important or reliable that evidence should be during matching. `confidence` describes how certain the system is that the fact itself is true. Keep those concepts distinct.
 
 ## Ranking pipeline
 
@@ -210,7 +209,7 @@ missing required penalty   -0.08 each
 
 The score is a prioritization heuristic, not a calibrated probability. Each component is exposed in JSON. Do not make irreversible application decisions from `rank_score` alone.
 
-Requirement evidence is extracted conservatively from bullet-like lines and requirement/preference language. Every extracted requirement is matched against candidate evidence facts, and the best supporting fact is returned. This v0.1 implementation uses lexical concept overlap for explainability and low cost; the storage/output format is deliberately compatible with adding an embedding or cross-encoder evidence matcher later.
+Requirement evidence is extracted conservatively from bullet-like lines and requirement/preference language. Every extracted requirement is matched against candidate evidence facts, and the best supporting fact is returned. This v0.1 implementation uses lexical concept overlap for explainability and low cost; the storage/output format is compatible with adding an embedding or cross-encoder evidence matcher later.
 
 ## Models
 
@@ -220,7 +219,7 @@ Run:
 jobmatch model list
 ```
 
-The default is `bge-small-en-v1.5-q`: a quantized 384-dimensional ONNX encoder that is reasonable on old CPUs. Alternatives include BGE Base, GTE Base, BGE-M3, and a very small MiniLM baseline.
+The default is `bge-small-en-v1.5-q`: a quantized 384-dimensional ONNX encoder intended to run on CPU. Alternatives include BGE Base, GTE Base, BGE-M3, and a small MiniLM baseline.
 
 The default cross-encoder is `bge-reranker-v2-m3`.
 
@@ -270,11 +269,11 @@ Do not use `--authoritative` for a filtered or truncated JSONL snapshot. Authori
 
 The current jobdisco CLI does not expose a cursor/change-feed command. A full export therefore remains the simplest synchronization contract. Because embeddings use content hashes, a full sync does **not** imply a full re-index.
 
-## Agent documentation
+## Documentation
 
-Start with [`AGENTS.md`](AGENTS.md). Detailed interfaces:
+Start with [`AGENTS.md`](AGENTS.md) for the automation-oriented workflow. Detailed interfaces:
 
-- [`docs/AGENT_WORKFLOW.md`](docs/AGENT_WORKFLOW.md): operational procedure for a Pi/job-search agent.
+- [`docs/AGENT_WORKFLOW.md`](docs/AGENT_WORKFLOW.md): operational procedure for automated job-search workflows.
 - [`docs/JOBDISCO_INTEGRATION.md`](docs/JOBDISCO_INTEGRATION.md): corpus ownership and synchronization semantics.
 - [`docs/SCORING.md`](docs/SCORING.md): scoring, evidence, thresholds, and interpretation.
 - [`docs/MODELS.md`](docs/MODELS.md): runtime/model choices and CPU-oriented deployment.
@@ -290,11 +289,11 @@ Start with [`AGENTS.md`](AGENTS.md). Detailed interfaces:
 jobmatch paths
 ```
 
-`--home /some/path` or `JOBMATCH_HOME=/some/path` gives agents/tests a completely isolated state directory.
+`--home /some/path` or `JOBMATCH_HOME=/some/path` gives automation and tests a completely isolated state directory.
 
 ## Development status
 
-This archive is an initial production-oriented implementation. Important next steps are deliberately measurable rather than architectural rewrites:
+This is an initial implementation. Current next steps are measurable evaluation and ranking work:
 
 1. build a labeled personal evaluation set from accept/reject/review outcomes;
 2. measure recall at each cascade gate;
