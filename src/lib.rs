@@ -1,5 +1,6 @@
 pub mod app;
 pub mod cli;
+pub mod degree;
 pub mod jobdisco;
 pub mod ml;
 pub mod model;

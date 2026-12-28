@@ -1,5 +1,6 @@
 use crate::{
     cli::{Cli, Command, FactCommand, FeedbackCommand, ModelCommand, PolicyCommand, ProfileCommand, RankArgs, ScoreArgs, SyncCommand},
+    degree::DegreeStatus,
     jobdisco,
     ml::{self, EmbeddingEngine, RerankEngine},
     model::{CandidateFactInput, Feedback, ProfileImport, RankedJob, RankingPolicy},
@@ -203,18 +204,35 @@ fn run_rank(store: &mut Store, paths: &AppPaths, args: RankArgs, json: bool) -> 
 
     let fused = rrf(&[lexical.clone(), dense.clone()], 60.0);
     let fused_max = fused.first().map(|x| x.1).unwrap_or(0.0);
-    let candidate_ids: Vec<String> = fused.iter().take(args.score_k).map(|(id,_)| id.clone()).collect();
-    let jobs = store.fetch_jobs(&candidate_ids)?;
-
     let mut results = Vec::new();
-    for (id,fused_score) in fused.iter().take(args.score_k) {
-        let Some(job) = jobs.get(id) else { continue };
-        if args.remote_only && job.remote != Some(true) { continue; }
-        let search_lower = job.searchable_text().to_ascii_lowercase();
-        if args.exclude.iter().any(|x| search_lower.contains(&x.to_ascii_lowercase())) { continue; }
-        let lexical_fit = lexical_score.get(id).copied().unwrap_or_else(|| normalize_rrf_score(*fused_score,fused_max) * 0.30);
-        let semantic_fit = dense_score.get(id).copied().unwrap_or(0.0);
-        results.push(score_job(job,&facts,lexical_fit,semantic_fit,0.5,&policy));
+    let mut degree_excluded = 0usize;
+    // When the gate is active, continue through retrieval candidates until the
+    // requested scoring budget is filled instead of letting vetoes consume it.
+    let candidate_count = if args.degree_gate { fused.len() } else { fused.len().min(args.score_k) };
+    for chunk in fused[..candidate_count].chunks(args.score_k.max(1)) {
+        if results.len() >= args.score_k { break; }
+        let candidate_ids: Vec<String> = chunk.iter().map(|(id,_)| id.clone()).collect();
+        let jobs = store.fetch_jobs(&candidate_ids)?;
+        for (id,fused_score) in chunk {
+            if results.len() >= args.score_k { break; }
+            let Some(job) = jobs.get(id) else { continue };
+            if args.remote_only && job.remote != Some(true) { continue; }
+            let search_lower = job.searchable_text().to_ascii_lowercase();
+            if args.exclude.iter().any(|x| search_lower.contains(&x.to_ascii_lowercase())) { continue; }
+            let lexical_fit = lexical_score.get(id).copied().unwrap_or_else(|| normalize_rrf_score(*fused_score,fused_max) * 0.30);
+            let semantic_fit = dense_score.get(id).copied().unwrap_or(0.0);
+            let result = score_job(job,&facts,lexical_fit,semantic_fit,0.5,&policy);
+            if args.degree_gate && result.metadata.get("degree_requirement")
+                .and_then(|v| v.get("status"))
+                == Some(&serde_json::to_value(DegreeStatus::RequiredWithoutExperienceAlternative)?) {
+                degree_excluded += 1;
+                continue;
+            }
+            results.push(result);
+        }
+    }
+    if args.degree_gate {
+        eprintln!("degree gate excluded {degree_excluded} candidate(s); uncertain degree evidence retained");
     }
     results.sort_by(rank_cmp);
 
@@ -240,7 +258,8 @@ fn run_rank(store: &mut Store, paths: &AppPaths, args: RankArgs, json: bool) -> 
 
     let options = serde_json::json!({
         "top":args.top,"lexical_k":args.lexical_k,"dense_k":args.dense_k,"score_k":args.score_k,"rerank_k":args.rerank_k,
-        "no_dense":args.no_dense,"no_rerank":args.no_rerank,"remote_only":args.remote_only,"status":args.status,"exclude":args.exclude
+        "no_dense":args.no_dense,"no_rerank":args.no_rerank,"remote_only":args.remote_only,"status":args.status,"exclude":args.exclude,
+        "degree_gate":args.degree_gate,"degree_excluded":degree_excluded
     });
     let run_id = store.save_run(&args.profile,&canonical_model,reranker_id.as_deref(),&policy.name,options,&results)?;
     for r in &mut results { r.metadata.insert("run_id".into(),run_id.clone().into()); }
@@ -249,7 +268,7 @@ fn run_rank(store: &mut Store, paths: &AppPaths, args: RankArgs, json: bool) -> 
         for result in &results { println!("{}",serde_json::to_string(result)?); }
         Ok(())
     } else if json {
-        print_value(&serde_json::json!({"run_id":run_id,"results":results}))
+        print_value(&serde_json::json!({"run_id":run_id,"results":results,"degree_gate":args.degree_gate,"degree_excluded":degree_excluded}))
     } else {
         println!("{:<6} {:<8} {:<28} {:<50} {}","RANK","SCORE","COMPANY","TITLE","JOB ID");
         for (i,r) in results.iter().enumerate() {
@@ -292,6 +311,14 @@ fn run_score(store: &Store, paths: &AppPaths, args: ScoreArgs, json: bool, expla
     println!("  domain               {:.3}",result.components.domain_fit);
     println!("  interest             {:.3}",result.components.interest_fit);
     println!("  remote               {:.3}",result.components.remote_fit);
+    if let Some(degree) = result.metadata.get("degree_requirement") {
+        println!("degree requirement: {}", degree["status"].as_str().unwrap_or("review"));
+        if let Some(excerpts) = degree["evidence"].as_array() {
+            for excerpt in excerpts.iter().filter_map(|v| v.as_str()) {
+                println!("  - {excerpt}");
+            }
+        }
+    }
     println!("requirements/evidence:");
     for e in &result.evidence {
         println!("  [{}] {:.3} {}",if e.required{"required"}else{"preferred"},e.score,e.requirement);

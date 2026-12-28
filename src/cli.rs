@@ -166,6 +166,8 @@ pub struct RankArgs {
     pub include_inactive: bool,
     #[arg(long, help = "Exclude jobs containing this term; repeatable")]
     pub exclude: Vec<String>,
+    #[arg(long, help = "Exclude clear mandatory college-degree requirements with no stated experience alternative; retain uncertain postings for review")]
+    pub degree_gate: bool,
     #[arg(long, default_value = "default")]
     pub policy: String,
     #[arg(long, help = "Emit one JSON object per line")]

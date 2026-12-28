@@ -46,3 +46,13 @@ cargo run -- rank --profile default --top 20 --jsonl
 ```
 
 If the production corpus is large, run `index --limit 100` first to validate model inference before starting the complete indexing pass.
+
+## Degree-gate change validation
+
+The lexical/non-ML configuration was compiled and exercised with
+`cargo test --locked --no-default-features`: 9 passing tests (7 unit tests, the
+existing SQLite smoke test, and a CLI integration test using a synthetic
+profile and postings). The CLI test covers optional gating, scoring-budget
+backfill, maintained visibility of review/alternative/preferred/no-statement
+postings, and verbatim degree evidence in `explain`. The default ONNX and optional
+Qwen configurations were not exercised in this validation.
