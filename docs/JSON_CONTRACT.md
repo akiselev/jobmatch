@@ -61,3 +61,25 @@ Commands use non-zero exit codes for errors through Rust `Result` propagation. A
 Input parsing for jobdisco rows ignores unknown JSON fields. This lets jobdisco extend its job schema without breaking jobmatch.
 
 Output schema is expected to grow additively during 0.x. Agents should ignore fields they do not understand.
+
+## Degree requirement assessment
+
+Each scored row contains the additive field `metadata.degree_requirement`, for
+example:
+
+```json
+{
+  "status": "experience_alternative",
+  "evidence": ["Bachelor's degree or equivalent practical experience."]
+}
+```
+
+Status is one of `required_without_experience_alternative`,
+`experience_alternative`, `preferred_or_not_required`, `not_stated`, or
+`review`. Evidence is an array of bounded verbatim posting excerpts. It does not
+contain inferred candidate credentials. `rank --degree-gate` removes only clear
+mandatory degree-without-experience-alternative candidates; other statuses are
+retained. The JSON rank envelope and persisted run options include
+`degree_gate` and `degree_excluded`; JSONL remains one result per line with
+diagnostic counts on stderr. `explain JOB_ID` is still available for a vetoed job.
+Always confirm ambiguous or partial evidence from the employer source.

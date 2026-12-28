@@ -96,3 +96,32 @@ jobmatch rank --policy high-interest ...
 ```
 
 Keep policy changes versioned. A policy should capture preference/utility tradeoffs, not fabricate evidence.
+
+## Optional posting-side degree gate
+
+Use this when a search must specifically avoid mandatory college-degree postings
+that do not explicitly accept practical/professional experience in place of the
+degree:
+
+```bash
+jobmatch rank --degree-gate --no-dense --no-rerank --top 250 --jsonl
+```
+
+It is off by default, independent of the numeric ranking policy and candidate
+facts, and does not assume anything about the candidate's credentials. It only
+vetoes `required_without_experience_alternative`. Preferred degrees, explicit
+experience alternatives, no stated degree, and ambiguous postings remain in the
+retrieval candidate set. The gate continues through fused candidates to fill
+`score_k` where possible; normal retrieval limits still apply. Diagnostics report
+how many scoring candidates were excluded. The assessment and verbatim posting
+excerpts are available in each row's `metadata.degree_requirement` and via
+`jobmatch explain JOB_ID`, including jobs excluded by the gate.
+
+The classifier is intentionally conservative. Flattened HTML, odd abbreviations,
+missing/incomplete job descriptions, and alternatives separated across paragraphs
+can be ambiguous. A `review` outcome must be checked at the official posting
+before making a degree eligibility claim. Even `not_stated` is only an
+observation on the imported text, not proof the employer lacks a requirement.
+Explicit experience equivalency does not prove the candidate satisfies the
+required amount or domain of experience. Never use this gate for automatic
+rejection, workflow-state edits, applications, or credential inference.

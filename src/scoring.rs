@@ -1,4 +1,5 @@
 use crate::{
+    degree::assess_degree,
     model::{CandidateFact, FactKind, JobRecord, RankedJob, RankingPolicy, RequirementEvidence, ScoreComponents},
     text::{jaccard, split_requirements, token_set, weighted_containment},
 };
@@ -86,6 +87,7 @@ pub fn score_job(
     if let Some(remote) = job.remote { metadata.insert("remote".into(), remote.into()); }
     if let Some(comp) = &job.compensation { metadata.insert("compensation".into(), comp.clone().into()); }
     metadata.insert("content_hash".into(), job.stable_content_hash().into());
+    metadata.insert("degree_requirement".into(), serde_json::to_value(assess_degree(&job.description)).expect("serializable degree assessment"));
 
     RankedJob {
         job_id: job.id.clone(),
