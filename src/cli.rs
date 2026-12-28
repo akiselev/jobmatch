@@ -26,6 +26,7 @@ pub enum Command {
     Index(IndexArgs),
     Rank(RankArgs),
     RankV2(RankV2Args),
+    EvaluationConfig { #[command(subcommand)] command: EvaluationConfigCommand },
     Score(ScoreArgs),
     Explain(ScoreArgs),
     Feedback { #[command(subcommand)] command: FeedbackCommand },
@@ -193,6 +194,16 @@ pub struct RankV2Args {
     pub max_requests: usize,
     #[arg(long, default_value_t = 0, help = "Maximum total serialized request bytes per run, failures included")]
     pub max_input_chars: usize,
+    #[arg(long, help = "Validated structured public-posting decision variant JSON")]
+    pub evaluation_config: Option<PathBuf>,
+    #[arg(long, help = "Compare on exact selected job IDs; repeatable, no production score run")]
+    pub sample_job_id: Vec<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EvaluationConfigCommand {
+    Default,
+    Validate { file: PathBuf },
 }
 
 #[derive(Args, Debug, Clone)]

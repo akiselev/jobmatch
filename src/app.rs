@@ -13,6 +13,17 @@ use chrono::Utc;
 use std::{collections::HashMap, fs::File, io::{BufRead, BufReader, Write}, path::Path};
 
 pub fn run(cli: Cli) -> Result<()> {
+    // Config-only CLI can run even on an uninitialized or read-only data home.
+    if let Command::EvaluationConfig { command } = &cli.command {
+        use crate::{cli::EvaluationConfigCommand, evaluation_config::EvaluationConfig};
+        return match command {
+            EvaluationConfigCommand::Default => print_value(&EvaluationConfig::default()),
+            EvaluationConfigCommand::Validate { file } => {
+                let config=EvaluationConfig::load(file)?;
+                print_value(&serde_json::json!({"valid":true,"digest":config.digest(),"config":config}))
+            }
+        };
+    }
     let paths = AppPaths::discover(cli.home.as_deref())?;
     let mut store = Store::open(&paths.db_path)?;
 
@@ -34,6 +45,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Index(args) => run_index(&store, &paths, args, cli.json),
         Command::Rank(args) => run_rank(&mut store, &paths, args, cli.json),
         Command::RankV2(args) => crate::v2::run(&mut store, args, cli.json),
+        Command::EvaluationConfig { .. } => unreachable!("config command handled without store"),
         Command::Score(args) => run_score(&store, &paths, args, cli.json, false),
         Command::Explain(args) => run_score(&store, &paths, args, cli.json, true),
         Command::Feedback { command } => run_feedback(&store, command, cli.json),
