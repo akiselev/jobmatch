@@ -51,7 +51,7 @@ fn degree_pattern() -> &'static Regex {
     // Keep short acronyms case-sensitive. Do not confuse a temperature,
     // a degree of autonomy, or high school diploma with a college degree.
     re!(
-        r"(?i)\b(?:(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate|college|university|undergraduate|graduate|(?:four|4)[ -]year|(?:two|2)[ -]year|academic)\s+degree\b|(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?)\s+(?:in|of)\s+|doctorate\b|(?-i:B\.?Sc\.?|M\.?Sc\.?|B\.?S\.?|B\.?A\.?|M\.?S\.?|M\.?A\.?|M\.?B\.?A\.?|B\.?Eng\.?|M\.?Eng\.?|Ph\.?D\.?|A\.?A\.?|A\.?S\.?)\b|degree\s+(?:in|from)\s+)"
+        r"(?i)\b(?:(?:(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate)(?:\s+or\s+(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate))*|college|university|undergraduate|graduate|(?:four|4)[ -]year|(?:two|2)[ -]year|academic)\s+degree\b|(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?)\s+(?:in|of)\s+|doctorate\b|(?-i:B\.?Sc\.?|M\.?Sc\.?|B\.?S\.?|B\.?A\.?|M\.?S\.?|M\.?A\.?|M\.?B\.?A\.?|B\.?Eng\.?|M\.?Eng\.?|Ph\.?D\.?|A\.?A\.?|A\.?S\.?)\b|degree\s+(?:in|from)\s+)"
     )
 }
 
@@ -381,6 +381,22 @@ mod tests {
             (
                 "Required qualifications\nBachelor's degree\nOR equivalent experience.",
                 ExperienceAlternative,
+            ),
+            (
+                "Qualifications\n- Bachelor’s or Master’s degree in Computer Science or related discipline.\nPreferred Qualifications\n- Compiler experience.",
+                RequiredWithoutExperienceAlternative,
+            ),
+            (
+                "Minimum qualifications: Bachelor's or Master's degree in an engineering field or equivalent practical experience.",
+                ExperienceAlternative,
+            ),
+            (
+                "Preferred Qualifications\n- Bachelor's or Master's degree in an engineering field.",
+                PreferredOrNotRequired,
+            ),
+            (
+                "Bachelor's or Master's degree in engineering.",
+                Review,
             ),
             ("Bachelor's degree in engineering", Review),
             (
