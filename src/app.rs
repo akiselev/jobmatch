@@ -33,6 +33,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Sync { command } => run_sync(&mut store, command, cli.json),
         Command::Index(args) => run_index(&store, &paths, args, cli.json),
         Command::Rank(args) => run_rank(&mut store, &paths, args, cli.json),
+        Command::RankV2(args) => crate::v2::run(&mut store, args, cli.json),
         Command::Score(args) => run_score(&store, &paths, args, cli.json, false),
         Command::Explain(args) => run_score(&store, &paths, args, cli.json, true),
         Command::Feedback { command } => run_feedback(&store, command, cli.json),

@@ -147,6 +147,11 @@ CREATE TABLE IF NOT EXISTS policies (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public_classifications (
+  cache_key TEXT PRIMARY KEY,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS score_runs (
   id TEXT PRIMARY KEY,
   profile TEXT NOT NULL,
@@ -351,6 +356,20 @@ CREATE TABLE IF NOT EXISTS job_scores (
             "SELECT id,tenant_id,ats_json,tenant_key,external_id,canonical_url,apply_url,company,title,description,location,remote,department,employment_type,compensation,published_at,active,status_json,tags_json,notes,raw_json,content_hash FROM jobs WHERE id=?1",
             [id], row_to_job,
         ).optional().map_err(anyhow::Error::from)
+    }
+
+    pub fn public_classification(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let value: Option<String> = self.conn.query_row(
+            "SELECT result_json FROM public_classifications WHERE cache_key=?1",
+            [key], |r| r.get(0)).optional()?;
+        value.map(|s| serde_json::from_str(&s).map_err(anyhow::Error::from)).transpose()
+    }
+
+    pub fn put_public_classification(&self, key: &str, value: &serde_json::Value) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO public_classifications(cache_key,result_json,created_at) VALUES(?1,?2,?3)",
+            params![key,serde_json::to_string(value)?,Utc::now().to_rfc3339()])?;
+        Ok(())
     }
 
     pub fn jobs_for_index(&self, model: &str, force: bool, limit: usize) -> Result<Vec<JobRecord>> {
