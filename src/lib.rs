@@ -7,3 +7,5 @@ pub mod model;
 pub mod scoring;
 pub mod store;
 pub mod text;
+
+pub mod v2;

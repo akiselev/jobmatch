@@ -25,6 +25,7 @@ pub enum Command {
     Sync { #[command(subcommand)] command: SyncCommand },
     Index(IndexArgs),
     Rank(RankArgs),
+    RankV2(RankV2Args),
     Score(ScoreArgs),
     Explain(ScoreArgs),
     Feedback { #[command(subcommand)] command: FeedbackCommand },
@@ -172,6 +173,26 @@ pub struct RankArgs {
     pub policy: String,
     #[arg(long, help = "Emit one JSON object per line")]
     pub jsonl: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct RankV2Args {
+    #[arg(long, default_value = "default")]
+    pub profile: String,
+    #[arg(long, default_value_t = 250, help = "0 returns all active jobs, including review and ineligible rows")]
+    pub top: usize,
+    #[arg(long)]
+    pub degree_gate: bool,
+    #[arg(long)]
+    pub jsonl: bool,
+    #[arg(long, conflicts_with = "openrouter", help = "Explicitly disable network (default)")]
+    pub no_network: bool,
+    #[arg(long, help = "Opt into public-posting-only OpenRouter Jev decisions; requires openrouter build feature")]
+    pub openrouter: bool,
+    #[arg(long, default_value_t = 0, help = "Maximum uncached remote requests per run, failures included")]
+    pub max_requests: usize,
+    #[arg(long, default_value_t = 0, help = "Maximum total serialized request bytes per run, failures included")]
+    pub max_input_chars: usize,
 }
 
 #[derive(Args, Debug, Clone)]
