@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const BATTERY: &str = "public-posting-v1";
-const LOCAL: &str = "local-posting-parser-v1";
+const LOCAL: &str = "local-posting-parser-v2";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct Span {
@@ -66,13 +66,13 @@ fn typed_claims(description: &str) -> Vec<Claim> {
         offset+=raw.len();
         let lower=line.to_ascii_lowercase();
         let head=lower.trim_end_matches(':').trim();
-        if ["required qualifications","basic qualifications","minimum qualifications","minimum requirements","requirements","qualifications","what we're looking for","what we’re looking for","what you bring","what you'll need","what you’ll need"].contains(&head) {
+        if ["required qualifications","basic requirements","basic qualifications","minimum qualifications","minimum requirements","requirements","qualifications","what we're looking for","what we’re looking for","what you bring","what you'll need","what you’ll need"].contains(&head) {
             section=Modality::Required; in_qualifications=true; continue;
         }
-        if ["preferred qualifications","preferred requirements","nice to have","bonus points","preferred","preferred skills"].contains(&head) {
+        if ["preferred qualifications","preferred requirements","nice to have","bonus points","preferred","preferred skills","preferred skills & experience","preferred skills and experience"].contains(&head) {
             section=Modality::Preferred; in_qualifications=true; continue;
         }
-        if ["responsibilities","what you'll do","what you’ll do","what you will do","benefits","compensation","about us","about the company","why join us","what we offer"].contains(&head) {
+        if ["responsibilities","what you'll do","what you’ll do","what you will do","benefits","compensation","about us","about the company","why join us","what we offer","professional qualities","key responsibilities"].contains(&head) {
             section=Modality::Unknown; in_qualifications=false; continue;
         }
         if line.is_empty() || line.len()>2500 {continue;}
@@ -229,6 +229,7 @@ pub fn run(store:&mut Store,args:RankV2Args,json_output:bool)->Result<()>{
     let config_digest=config.digest();
     let sample_mode=!args.sample_job_id.is_empty();
     let facts=store.list_facts(&args.profile,None)?;
+    let profile_terms=facts.iter().filter(|f|matches!(f.kind,FactKind::Skill|FactKind::Experience|FactKind::Project|FactKind::Achievement)).map(|f|f.text.as_str()).collect::<Vec<_>>().join(" ");
     let jobs=if sample_mode {
         let ids:std::collections::BTreeSet<_>=args.sample_job_id.iter().cloned().collect();
         ensure!(ids.len()==args.sample_job_id.len() && ids.len()<=250, "sample requires at most 250 unique job IDs");
@@ -291,10 +292,11 @@ pub fn run(store:&mut Store,args:RankV2Args,json_output:bool)->Result<()>{
         metadata.insert("location".into(),json!(job.location));metadata.insert("remote".into(),json!(job.remote));
         metadata.insert("compensation".into(),json!(job.compensation));metadata.insert("content_hash".into(),json!(job.stable_content_hash()));
         metadata.insert("degree_requirement".into(),json!({"status":public.degree_status,"evidence":public.degree_evidence.iter().map(|x|&x.quote).collect::<Vec<_>>()}));
-        metadata.insert("eligibility".into(),json!({"status":eligibility,"reason":reason,"evidence":public.degree_evidence}));
+        metadata.insert("eligibility".into(),json!({"status":eligibility,"degree_status":public.degree_status,"reason":reason,"evidence":public.degree_evidence}));
         metadata.insert("public_classification".into(),json!({"battery":BATTERY,"local_model":LOCAL,"cache_key":local_key,"cached":local_cached,
             "role_family":public.role_family,"claims":public.claims,"remote_state":remote_state,"decision":decision,"remote_cache_key":if args.openrouter{Some(remote_key)}else{None},
             "evaluation_config_digest":config_digest,"evaluation_variant":config.variant,"evaluation_model":config.model,"public_input_digest":public_input_digest}));
+        metadata.insert("skill_overlap".into(),crate::skills::overlap(&format!("{} {}",job.title,job.description),&profile_terms));
         metadata.insert("fit_semantics".into(),json!("lexical relevance only; all unmatched qualifications unknown; not proof of eligibility or experience"));
         results.push(RankedJob{job_id:job.id,company:job.company,title:job.title,canonical_url:job.canonical_url,
             apply_url:job.apply_url,rank_score,components,evidence,missing_required:Vec::new(),metadata});

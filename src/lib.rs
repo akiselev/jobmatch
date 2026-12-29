@@ -10,3 +10,4 @@ pub mod store;
 pub mod text;
 
 pub mod v2;
+mod skills;

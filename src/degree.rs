@@ -51,14 +51,14 @@ fn degree_pattern() -> &'static Regex {
     // Keep short acronyms case-sensitive. Do not confuse a temperature,
     // a degree of autonomy, or high school diploma with a college degree.
     re!(
-        r"(?i)\b(?:(?:(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate)(?:\s+or\s+(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate))*|college|university|undergraduate|graduate|(?:four|4)[ -]year|(?:two|2)[ -]year|academic)\s+degree\b|(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?)\s+(?:in|of)\s+|doctorate\b|(?-i:B\.?Sc\.?|M\.?Sc\.?|B\.?S\.?|B\.?A\.?|M\.?S\.?|M\.?A\.?|M\.?B\.?A\.?|B\.?Eng\.?|M\.?Eng\.?|Ph\.?D\.?|A\.?A\.?|A\.?S\.?)\b|degree\s+(?:in|from)\s+)"
+        r"(?i)\b(?:(?:bachelor|master|associate)(?:[’\x27]s|s)?\s+or\s+(?:higher|above)\s+degree\b|(?:(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate)(?:\s+or\s+(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?|doctoral|doctorate))*|college|university|undergraduate|graduate|(?:four|4)[ -]year|(?:two|2)[ -]year|academic)\s+degree\b|(?:bachelor(?:['’]s|s)?|master(?:['’]s|s)?|associate(?:['’]s|s)?)\s+(?:in|of)\s+|doctorate\b|(?-i:B\.?Sc\.?|M\.?Sc\.?|B\.?S\.?|B\.?A\.?|M\.?S\.?|M\.?A\.?|M\.?B\.?A\.?|B\.?Eng\.?|M\.?Eng\.?|Ph\.?D\.?|A\.?A\.?|A\.?S\.?)\b|degree\s+(?:in|from)\s+)"
     )
 }
 
 fn header_pattern() -> &'static Regex {
     // Known labels also appear in jobdisco's whitespace-flattened HTML text.
     re!(
-        r"(?i)\b(?:required qualifications|basic qualifications|minimum qualifications|minimum requirements|required education|education required|minimum education|education requirements|preferred qualifications|preferred education|preferred requirements|nice to have|qualifications\s*:|requirements\s*:|responsibilities\s*:|job responsibilities|what you(?:['’]ll| will) do|about (?:us|the company)|benefits\s*:)\b|(?i)\b(?:qualifications|requirements|responsibilities|benefits)\s*:"
+        r"(?i)\b(?:required qualifications|basic requirements|basic qualifications|minimum qualifications|minimum requirements|required education|education required|minimum education|education requirements|preferred qualifications|preferred skills (?:and|&) experience|preferred education|preferred requirements|nice to have|qualifications\s*:|requirements\s*:|responsibilities\s*:|job responsibilities|what you(?:['’]ll| will) do|about (?:us|the company)|benefits\s*:)\b|(?i)\b(?:qualifications|requirements|responsibilities|benefits)\s*:"
     )
 }
 
@@ -272,6 +272,7 @@ pub fn assess_degree(description: &str) -> DegreeAssessment {
             "qualifications"
                 | "requirements"
                 | "minimum qualifications"
+                | "basic requirements"
                 | "basic qualifications"
                 | "required qualifications"
                 | "preferred qualifications"
@@ -324,6 +325,14 @@ pub fn assess_degree(description: &str) -> DegreeAssessment {
 mod tests {
     use super::*;
     use DegreeStatus::*;
+
+    #[test]
+    fn screening_under_real_headings() {
+        let degree = "Bachelor’s or higher degree in Computer Science, Electrical Engineering, or a related technical discipline.";
+        assert_eq!(assess_degree(&format!("Basic Requirements:\n• {degree}\n• 2+ years of professional experience in real-time systems.\nPreferred Qualifications:\n• Linux")).status, RequiredWithoutExperienceAlternative);
+        assert_eq!(assess_degree("Preferred Qualifications:\n• Bachelor’s degree in Engineering").status, PreferredOrNotRequired);
+        assert_eq!(assess_degree("Basic Requirements:\n• Bachelor’s degree in Engineering or equivalent practical experience").status, ExperienceAlternative);
+    }
 
     #[test]
     fn recognizes_explicit_degree_requirements_and_equivalents() {
