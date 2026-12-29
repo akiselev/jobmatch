@@ -1,7 +1,7 @@
 //! Evidence-first, full-corpus local ranking. Remote decisions are optional
 //! public-posting observations, never authoritative candidate eligibility.
-use crate::{cli::RankV2Args, degree::assess_degree, evaluation_config::{EvaluationConfig,MODEL,FAMILY,DEGREE}, model::{CandidateFact, FactKind, JobRecord, RankedJob, RequirementEvidence, ScoreComponents}, store::Store, text::{token_set, weighted_containment}};
-use anyhow::{bail, ensure, Result};
+use crate::{cli::RankV2Args, degree::assess_degree, evaluation_config::{EvaluationConfig,MODEL}, model::{CandidateFact, FactKind, JobRecord, RankedJob, RequirementEvidence, ScoreComponents}, store::Store, text::{token_set, weighted_containment}};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -105,15 +105,22 @@ fn local_facts(job:&JobRecord) -> PublicFacts {
 fn remote_cache_key(state:&Value, config_digest:&str)->String {
     blake3::hash(&serde_json::to_vec(&json!([BATTERY,MODEL,config_digest,state])).expect("serializable")).to_hex().to_string()
 }
+#[cfg(test)]
 fn validate_response(response:&Value)->Result<Value>{
+    validate_decisions(response,&EvaluationConfig::legacy().request(&Value::Null))
+}
+fn validate_decisions(response:&Value,request:&Value)->Result<Value>{
     let model=response.get("model").and_then(Value::as_str).ok_or_else(||anyhow::anyhow!("missing model identity"))?;
     ensure!(model==MODEL || model.strip_prefix(MODEL).is_some_and(|rest|rest.starts_with('-')),"unexpected decisions model");
     let choices=response.get("answers").and_then(Value::as_object).ok_or_else(||anyhow::anyhow!("missing decisions answers"))?;
     let mut clean=BTreeMap::new();
-    for (question,allowed) in [("role_family",FAMILY),("degree_status",DEGREE)] {
+    let questions=request["questions"].as_object().context("missing questions")?;
+    ensure!(questions.len()==choices.len(),"incomplete or extra answers");
+    for (question,spec) in questions {
+        let allowed=spec["criteria"].as_object().context("missing choices")?;
         let a=choices.get(question).ok_or_else(||anyhow::anyhow!("missing decisions answer"))?;
         ensure!(a.get("type").and_then(Value::as_str)==Some("choice"),"wrong answer type");
-        let choice=a.get("choice").and_then(Value::as_str).filter(|x|allowed.contains(x)).ok_or_else(||anyhow::anyhow!("unexpected answer choice"))?;
+        let choice=a.get("choice").and_then(Value::as_str).filter(|x|allowed.contains_key(*x)).ok_or_else(||anyhow::anyhow!("unexpected answer choice"))?;
         let confidence=match a.get("confidence") {
             None|Some(Value::Null)=>None,
             Some(v)=>Some(v.as_f64().filter(|x|(0.0..=1.0).contains(x)).ok_or_else(||anyhow::anyhow!("invalid confidence"))?),
@@ -122,7 +129,7 @@ fn validate_response(response:&Value)->Result<Value>{
             None|Some(Value::Null)=>None,
             Some(v)=>{
                 let map=v.as_object().ok_or_else(||anyhow::anyhow!("invalid probabilities"))?;
-                ensure!(map.len()==allowed.len() && allowed.iter().all(|key|map.contains_key(*key)), "unknown or missing probability choice");
+                ensure!(map.len()==allowed.len() && allowed.keys().all(|key|map.contains_key(key)), "unknown or missing probability choice");
                 let mut total=0.0;
                 for probability in map.values() {
                     let p=probability.as_f64().filter(|p|(0.0..=1.0).contains(p)).ok_or_else(||anyhow::anyhow!("invalid probability"))?;
@@ -134,7 +141,7 @@ fn validate_response(response:&Value)->Result<Value>{
                 Some(v.clone())
             }
         };
-        clean.insert(question,json!({"choice":choice,"confidence":confidence,"probabilities":probabilities}));
+        clean.insert(question.clone(),json!({"choice":choice,"confidence":confidence,"probabilities":probabilities}));
     }
     Ok(json!({"model":model,"answers":clean,"provider":response.get("provider"),
         "input_tokens":response.pointer("/usage/input_tokens").and_then(Value::as_u64),
@@ -158,7 +165,7 @@ impl Remote {
         let mut body=Vec::new();
         std::io::Read::take(response,1_048_577).read_to_end(&mut body)?;
         ensure!(body.len()<=1_048_576,"oversized OpenRouter response");
-        validate_response(&serde_json::from_slice(&body)?)
+        validate_decisions(&serde_json::from_slice(&body)?,request)
     }
 }
 #[cfg(feature="openrouter")]
@@ -187,34 +194,30 @@ fn status(facts:&PublicFacts,gate:bool,decision:Option<&Value>)->(&'static str,&
     ("eligible","no configured hard veto found; other qualifications not verified")
 }
 
-fn score(job:&JobRecord,facts:&[CandidateFact],public:&PublicFacts)->(f32,ScoreComponents,Vec<RequirementEvidence>){
-    let job_tokens=token_set(&job.searchable_text()); let title=token_set(&job.title);
-    let coverage=|kind:FactKind,tokens:&std::collections::HashSet<String>| -> f32 {
-        let (sum,weight)=facts.iter().filter(|f|f.kind==kind).fold((0.0,0.0),|(sum,w),f|{
-            let weight=f.weight.max(0.0)*f.confidence.clamp(0.0,1.0);
-            (sum+weight*weighted_containment(&token_set(&f.text),tokens),w+weight)
-        });
-        if weight>0.0 {sum/weight} else {0.0}
-    };
-    let role=facts.iter().filter(|f|f.kind==FactKind::TargetRole).map(|f|weighted_containment(&token_set(&f.text),&title)*f.confidence.clamp(0.0,1.0)).fold(0.0,f32::max);
-    let skills=coverage(FactKind::Skill,&job_tokens);
-    let domain=coverage(FactKind::Domain,&job_tokens);
-    let interests=coverage(FactKind::Preference,&job_tokens);
-    let experience=[FactKind::Experience,FactKind::Project,FactKind::Achievement].into_iter().map(|kind|coverage(kind,&job_tokens)).fold(0.0,f32::max);
+fn score(job:&JobRecord,facts:&[CandidateFact],public:&PublicFacts,skills:&Value)->(f32,ScoreComponents,Vec<RequirementEvidence>){
+    let title=token_set(&job.title);
+    let role=facts.iter().filter(|f|f.kind==FactKind::TargetRole && f.confidence==1.0 && f.weight>0.0)
+        .map(|f|weighted_containment(&token_set(&f.text),&title)).fold(0.0,f32::max);
     let mut evidence=Vec::new();
     for claim in &public.claims {
         if claim.modality==Modality::Unknown {continue;}
         let tokens=token_set(&claim.evidence.quote);
-        let best=facts.iter().filter(|f|matches!(f.kind,FactKind::Skill|FactKind::Experience|FactKind::Project|FactKind::Achievement|FactKind::Education))
+        let best=facts.iter().filter(|f|f.confidence==1.0 && f.weight>0.0 && matches!(f.kind,FactKind::Skill|FactKind::Experience|FactKind::Project|FactKind::Achievement|FactKind::Education))
             .map(|f|(f,weighted_containment(&tokens,&token_set(&f.text))*f.confidence.clamp(0.0,1.0)))
             .max_by(|(_,a),(_,b)|a.total_cmp(b));
         let (fact,score)=best.filter(|(_,s)|*s>0.0).map_or((None,0.0),|(f,s)|(Some(f),s));
         evidence.push(RequirementEvidence{requirement:claim.evidence.quote.clone(),required:claim.modality==Modality::Required,score,
             fact_id:fact.map(|f|f.id.clone()),fact_text:fact.map(|f|f.text.clone())});
     }
-    let components=ScoreComponents{title_role_fit:role,skill_fit:skills,domain_fit:domain,interest_fit:interests,experience_evidence_fit:experience,..Default::default()};
-    // No unknown penalty; overlap is a retrieval heuristic, never qualification proof.
-    let fit=(0.40*role+0.35*skills+0.10*domain+0.10*experience+0.05*interests).clamp(0.0,1.0);
+    // Portable retrieval score. The Jobs inbox adds its local seniority and geography policy.
+    let count=|v:&Value| v.as_array().map_or(0,Vec::len) as f32;
+    let required=&skills["required"];
+    let known=count(&required["matched"]);
+    let total=known+count(&required["unknown"]);
+    let core=if total>0.0 {known/total} else {(count(&skills["matched"])/6.0).min(0.5)};
+    let transfer=(count(&skills["work"]["matched"])/2.0).min(1.0);
+    let components=ScoreComponents{title_role_fit:role,skill_fit:core,experience_evidence_fit:transfer,..Default::default()};
+    let fit=((35.0*core+25.0*role+20.0*transfer)/80.0).clamp(0.0,1.0);
     (fit,components,evidence)
 }
 fn lane(result:&RankedJob)->u8{
@@ -229,7 +232,7 @@ pub fn run(store:&mut Store,args:RankV2Args,json_output:bool)->Result<()>{
     let config_digest=config.digest();
     let sample_mode=!args.sample_job_id.is_empty();
     let facts=store.list_facts(&args.profile,None)?;
-    let profile_terms=facts.iter().filter(|f|matches!(f.kind,FactKind::Skill|FactKind::Experience|FactKind::Project|FactKind::Achievement)).map(|f|f.text.as_str()).collect::<Vec<_>>().join(" ");
+    let (profile_terms,experience_terms)=crate::skills::confirmed_terms(&facts);
     let jobs=if sample_mode {
         let ids:std::collections::BTreeSet<_>=args.sample_job_id.iter().cloned().collect();
         ensure!(ids.len()==args.sample_job_id.len() && ids.len()<=250, "sample requires at most 250 unique job IDs");
@@ -255,7 +258,7 @@ pub fn run(store:&mut Store,args:RankV2Args,json_output:bool)->Result<()>{
         let public_input_digest=blake3::hash(&serde_json::to_vec(&state)?).to_hex().to_string();
         if let Some(client)=&remote {
             let mut cached=store.public_classification(&remote_key)?;
-            if cached.is_none() && config==EvaluationConfig::default() {
+            if cached.is_none() && config==EvaluationConfig::legacy() {
                 // Legacy v2 cached responses represented exactly this fixed
                 // battery. Promote only the exact default config without a new call.
                 if let Some(mut v)=store.public_classification(&cache_key(&state,MODEL))? {
@@ -286,18 +289,29 @@ pub fn run(store:&mut Store,args:RankV2Args,json_output:bool)->Result<()>{
             }
         }
         let (eligibility,reason)=status(&public,args.degree_gate,decision.as_ref());
-        let (rank_score,components,evidence)=score(&job,&facts,&public);
+
         let mut metadata=BTreeMap::new();
         metadata.insert("active".into(),json!(job.active));metadata.insert("status".into(),json!(job.status_string()));
         metadata.insert("location".into(),json!(job.location));metadata.insert("remote".into(),json!(job.remote));
         metadata.insert("compensation".into(),json!(job.compensation));metadata.insert("content_hash".into(),json!(job.stable_content_hash()));
         metadata.insert("degree_requirement".into(),json!({"status":public.degree_status,"evidence":public.degree_evidence.iter().map(|x|&x.quote).collect::<Vec<_>>()}));
         metadata.insert("eligibility".into(),json!({"status":eligibility,"degree_status":public.degree_status,"reason":reason,"evidence":public.degree_evidence}));
-        metadata.insert("public_classification".into(),json!({"battery":BATTERY,"local_model":LOCAL,"cache_key":local_key,"cached":local_cached,
+        metadata.insert("public_classification".into(),json!({"battery":if config.schema_version==2 {"public-posting-v2"} else {BATTERY},"local_model":LOCAL,"cache_key":local_key,"cached":local_cached,
             "role_family":public.role_family,"claims":public.claims,"remote_state":remote_state,"decision":decision,"remote_cache_key":if args.openrouter{Some(remote_key)}else{None},
             "evaluation_config_digest":config_digest,"evaluation_variant":config.variant,"evaluation_model":config.model,"public_input_digest":public_input_digest}));
-        metadata.insert("skill_overlap".into(),crate::skills::overlap(&format!("{} {}",job.title,job.description),&profile_terms));
-        metadata.insert("fit_semantics".into(),json!("lexical relevance only; all unmatched qualifications unknown; not proof of eligibility or experience"));
+        let posting=format!("{} {}",job.title,job.description);
+        let mut skills=crate::skills::overlap(&posting,&profile_terms);
+        skills["experience"]=crate::skills::overlap(&posting,&experience_terms)["matched"].clone();
+        skills["confirmed_only"]=json!(true);
+        skills["work"]=crate::skills::work_patterns(&posting,&experience_terms);
+        for (name,modality) in [("required",Modality::Required),("preferred",Modality::Preferred)] {
+            let excerpts=public.claims.iter().filter(|c|c.modality==modality)
+                .map(|c|c.evidence.quote.as_str()).collect::<Vec<_>>().join("\n");
+            skills[name]=crate::skills::overlap(&excerpts,&profile_terms);
+        }
+        let (rank_score,components,evidence)=score(&job,&facts,&public,&skills);
+        metadata.insert("skill_overlap".into(),skills);
+        metadata.insert("fit_semantics".into(),json!("required technology, target role and transferable work overlap; unknowns are not disqualifications"));
         results.push(RankedJob{job_id:job.id,company:job.company,title:job.title,canonical_url:job.canonical_url,
             apply_url:job.apply_url,rank_score,components,evidence,missing_required:Vec::new(),metadata});
     }
@@ -326,6 +340,19 @@ mod tests {
         assert_eq!(c.iter().find(|x|x.category=="years_experience").unwrap().modality,Modality::Required);
         assert!(c.iter().any(|x|x.modality==Modality::Preferred));
         assert!(c.iter().all(|x|s.get(x.evidence.start_byte..x.evidence.end_byte)==Some(x.evidence.quote.as_str())));
+    }
+    #[test] fn expanded_contract_fails_closed(){
+        let request=EvaluationConfig::default().request(&json!({"title":"Engineer"}));
+        let mut response=json!({"model":MODEL,"answers":{}});
+        for (key,q) in request["questions"].as_object().unwrap(){
+            let first=q["criteria"].as_object().unwrap().keys().next().unwrap();
+            response["answers"][key]=json!({"type":"choice","choice":first});
+        }
+        assert!(validate_decisions(&response,&request).is_ok());
+        response["answers"]["clearance"]["choice"]=json!("bogus");
+        assert!(validate_decisions(&response,&request).is_err());
+        response["answers"].as_object_mut().unwrap().remove("clearance");
+        assert!(validate_decisions(&response,&request).is_err());
     }
     #[test] fn response_strict_and_non_authoritative(){
         let r=json!({"model":"typesafe/jev-1.16-20261201","answers":{"role_family":{"type":"choice","choice":"software"},"degree_status":{"type":"choice","choice":"required_without_experience_alternative"}}});

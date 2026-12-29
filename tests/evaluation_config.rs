@@ -74,7 +74,7 @@ fn config_cli_strict_and_sample_never_saves_rank_run(){
 fn cache_only_mock_preserves_cost_and_isolates_variants_without_paid_requests(){
     let dir=tempfile::tempdir().unwrap();let home=dir.path().join("db");let file=dir.path().join("variant.json");
     fixture(&home,dir.path());
-    let default=parsed(ok(&home,&["evaluation-config","default"]));
+    let default=serde_json::to_value(jobmatch::evaluation_config::EvaluationConfig::legacy()).unwrap();
     fs::write(&file,serde_json::to_vec(&default).unwrap()).unwrap();
     let validated=parsed(ok(&home,&["evaluation-config","validate",file.to_str().unwrap()]));
     let state=json!({"title":"Software Engineer","company":"A","description":"Qualifications\n- Bachelor's or Master's degree in engineering","location":null,"remote":null,"department":null,"employment_type":null,"compensation":null});
